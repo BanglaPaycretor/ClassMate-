@@ -31,6 +31,13 @@ import com.classmate.app.export.ExportConfig
 import com.classmate.app.export.NotePdfExporter
 import com.classmate.app.security.BiometricLockManager
 import kotlinx.coroutines.launch
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
+import com.classmate.app.editor.NoteInsertTemplates
+import com.classmate.app.editor.UndoRedoTextBuffer
+import com.classmate.app.ui.MySubjectsSection
+import com.classmate.app.ui.NotebookFormattingBar
 
 class MainActivity : FragmentActivity() {
 
@@ -51,6 +58,7 @@ class MainActivity : FragmentActivity() {
 private enum class AppTab(val label: String) {
     HOME("Home"),
     NOTES("Notes"),
+    SUBJECTS("Subjects"),
     CREATE("Create"),
     PLANNER("Planner"),
     PROFILE("Profile")
@@ -93,6 +101,16 @@ private fun ClassMateRoot(activity: FragmentActivity, db: ClassMateDatabase) {
     val examDaysLeft by remember { mutableIntStateOf(14) }
     val todos = remember { mutableStateListOf("অধ্যায় ১ রিভিশন", "ল্যাব রিপোর্ট জমা", "MCQ প্র্যাকটিস") }
     var newTodo by remember { mutableStateOf("") }
+    var formatState by remember { mutableStateOf(EditorFormattingState()) }
+val undoBuffer = remember { UndoRedoTextBuffer("") }
+var canUndo by remember { mutableStateOf(false) }
+var canRedo by remember { mutableStateOf(false) }
+val subjects = remember {
+    mutableStateListOf(
+        SubjectEntity("s_math", ownerUid, "Math", "Science"),
+        SubjectEntity("s_eng", ownerUid, "English", "Languages")
+    )
+}
 
     fun saveCurrentNote() {
         scope.launch {
@@ -119,7 +137,7 @@ private fun ClassMateRoot(activity: FragmentActivity, db: ClassMateDatabase) {
                 )
             )
             selectedNotebook = entity
-            statusMsg = "Saved locally • Sync queued"
+            statusMsg = "Saved locally • Sync queued"Person
             SyncWorker.enqueueSync(context)
         }
     }
@@ -145,8 +163,8 @@ private fun ClassMateRoot(activity: FragmentActivity, db: ClassMateDatabase) {
                     }) {
                         Text("Unlock with Biometric / PIN")
                     }
+               Person
                 }
-            }
             return@MaterialTheme
         }
 
@@ -186,6 +204,42 @@ private fun ClassMateRoot(activity: FragmentActivity, db: ClassMateDatabase) {
                             AppTab.CREATE -> Icons.Outlined.AddCircle
                             AppTab.PLANNER -> Icons.Outlined.CalendarMonth
                             AppTab.PROFILE -> Icons.Outlined.Person
+                            AppTab.SUBJECTS -> Icons.Outlined.FolderFolder
+AppTab.SUBJECTS -> {
+    MySubjectsSection(
+        subjects = subjects,
+        notebooks = notebooks,
+        onCreateSubject = { name, folder ->
+            subjects.add(
+                SubjectEntity(
+                    id = "sub_${System.currentTimeMillis()}",
+                    ownerUid = ownerUid,
+                    name = name,
+                    folderName = folder
+                )
+            )
+            statusMsg = "Subject added: $name"
+        },
+        onRenameSubject = { target, newName ->
+            val idx = subjects.indexOfFirst { it.id == target.id }
+            if (idx >= 0) {
+                subjects[idx] = target.copy(name = newName, updatedAt = System.currentTimeMillis())
+                statusMsg = "Subject renamed"
+            }
+        },
+        onDeleteSubject = { target ->
+            subjects.removeAll { it.id == target.id }
+            statusMsg = "Subject deleted"
+        },
+        onOpenNotebook = { nb ->
+            selectedNotebook = nb
+            editorTitle = nb.title
+            editorSubject = nb.subject
+            activeTab = AppTab.NOTES
+        }
+    )
+}
+
                         }
                         NavigationBarItem(
                             selected = activeTab == tab,
@@ -269,6 +323,57 @@ private fun ClassMateRoot(activity: FragmentActivity, db: ClassMateDatabase) {
                                 modifier = Modifier.width(120.dp),
                                 singleLine = true
                             )
+                            textStyle = LocalTextStyle.current.copy(
+    fontSize = formatState.fontSizeSp.sp,
+    lineHeight = formatState.lineHeightSp.sp,
+    fontFamily = if (formatState.useBengaliFont) FontFamily.SansSerif else FontFamily.Serif,
+    textAlign = when (formatState.alignMode) {
+        TextAlignMode.LEFT -> TextAlign.Start
+        TextAlignMode.CENTER -> TextAlign.Center
+        TextAlignMode.RIGHT -> TextAlign.End
+        TextAlignMode.JUSTIFY -> TextAlign.Justify
+    }
+)
+                            NotebookFormattingBar(
+    state = formatState,
+    canUndo = canUndo,
+    canRedo = canRedo,
+    onStateChange = { formatState = it },
+    onUndo = {
+        undoBuffer.undo()?.let { prev ->
+            editorBody = prev
+            canUndo = false
+            canRedo = true
+            saveCurrentNote()
+        }
+    },
+    onRedo = {
+        undoBuffer.redo()?.let { next ->
+            editorBody = next
+            canUndo = true
+            canRedo = false
+            saveCurrentNote()
+        }
+    },
+    onInsertTable = {
+        undoBuffer.push(editorBody)
+        editorBody += NoteInsertTemplates.markdownTable(2, 2)
+        canUndo = true
+        saveCurrentNote()
+    },
+    onInsertEquation = {
+        undoBuffer.push(editorBody)
+        editorBody += NoteInsertTemplates.equationBlock()
+        canUndo = true
+        saveCurrentNote()
+    },
+    onInsertLink = {
+        undoBuffer.push(editorBody)
+        editorBody += NoteInsertTemplates.linkBlock("Reference", "https://example.com")
+        canUndo = true
+        saveCurrentNote()
+    }
+)
                         }
 
                         Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
